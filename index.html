@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>網頁賽車遊戲（穩定流暢版）</title>
+    <style>
+        body {
+            margin: 0;
+            background: #222;
+            color: white;
+            font-family: Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+        #game-container {
+            position: relative;
+            cursor: pointer;
+        }
+        canvas {
+            border: 4px solid #fff;
+            background: #444;
+            display: block;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 20px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px #000;
+            pointer-events: none;
+        }
+        #game-over-screen {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            padding: 30px;
+            border-radius: 10px;
+            text-align: center;
+            min-width: 300px;
+            border: 2px solid #ff4444;
+        }
+        h2 { color: #ff4444; margin-top: 0; }
+        ul { list-style: none; padding: 0; text-align: left; }
+        li { padding: 5px 0; border-bottom: 1px solid #444; display: flex; justify-content: space-between; }
+        li.current-run { color: #55ff55; font-weight: bold; }
+        button {
+            background: #ff4444; color: white; border: none; padding: 10px 20px;
+            font-size: 16px; border-radius: 5px; cursor: pointer; margin-top: 15px;
+        }
+        button:hover { background: #ff6666; }
+        #focus-notice {
+            position: absolute;
+            bottom: 10px;
+            width: 100%;
+            text-align: center;
+            color: #aaa;
+            font-size: 12px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container" onclick="window.focus();">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div id="ui-overlay">分數: <span id="scoreDisplay">0</span></div>
+    <div id="focus-notice">💡 如果無法控制，請點擊一下遊戲畫面</div>
+    
+    <div id="game-over-screen">
+        <h2>GAME OVER</h2>
+        <p>本次得分: <span id="finalScore">0</span></p>
+        <hr style="border-color: #444;">
+        <h3>🏆 歷史排行榜 (Top 5)</h3>
+        <ul id="leaderboardList"></ul>
+        <button onclick="resetGame(event)">再次挑戰</button>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreDisplay = document.getElementById('scoreDisplay');
+const gameOverScreen = document.getElementById('game-over-screen');
+const finalScoreSpan = document.getElementById('finalScore');
+const leaderboardList = document.getElementById('leaderboardList');
+
+let gameOver = false;
+let score = 0;
+let keys = {};
+let spawnTimeout = null;
+
+const car = {
+    x: 400 - 15,
+    y: 500,
+    width: 30,
+    height: 50,
+    speed: 7
+};
+
+const track = {
+    leftWall: 150,
+    rightWall: 650
+};
+
+let coins = [];
+
+// 鍵網事件監聽
+window.addEventListener('keydown', e => {
+    keys[e.key] = true;
+    // 防止按方向鍵時網頁跟著滾動
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) {
+        e.preventDefault();
+    }
+});
+window.addEventListener('keyup', e => keys[e.key] = false);
+
+function spawnCoin() {
+    if (gameOver) return;
+    const x = Math.random() * (track.rightWall - track.leftWall - 40) + track.leftWall + 20;
+    coins.push({ x: x, y: -20, radius: 10 });
+    
+    // 清除舊的計時器防止無限疊加
+    if(spawnTimeout) clearTimeout(spawnTimeout);
+    spawnTimeout = setTimeout(spawnCoin, 1200);
+}
+
+function update() {
+    if (gameOver) return;
+
+    // 左右移動控制
+    if (keys['ArrowLeft'] || keys['a'] || keys['A']) car.x -= car.speed;
+    if (keys['ArrowRight'] || keys['d'] || keys['D']) car.x += car.speed;
+    if (keys['ArrowUp'] || keys['w'] || keys['W']) car.y -= car.speed * 0.6;
+    if (keys['ArrowDown'] || keys['s'] || keys['S']) car.y += car.speed * 0.6;
+
+    if (car.y < 0) car.y = 0;
+    if (car.y > canvas.height - car.height) car.y = canvas.height - car.height;
+
+    score += 1;
+    scoreDisplay.innerText = score;
+
+    for (let i = coins.length - 1; i >= 0; i--) {
+        coins[i].y += 5; // 稍微加快金幣掉落速度，增加刺激感
+
+        // 碰撞偵測
+        if (coins[i].x > car.x - 5 && coins[i].x < car.x + car.width + 5 &&
+            coins[i].y > car.y - 5 && coins[i].y < car.y + car.height + 5) {
+            score += 500;
+            coins.splice(i, 1);
+            continue;
+        }
+
+        if (coins[i].y > canvas.height) {
+            coins.splice(i, 1);
+        }
+    }
+
+    // 撞牆判定
+    if (car.x < track.leftWall || car.x + car.width > track.rightWall) {
+        endGame();
+    }
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 草地
+    ctx.fillStyle = '#2e7d32';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 賽道
+    ctx.fillStyle = '#555555';
+    ctx.fillRect(track.leftWall, 0, track.rightWall - track.leftWall, canvas.height);
+
+    // 兩側白線
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(track.leftWall - 5, 0, 5, canvas.height);
+    ctx.fillRect(track.rightWall, 0, 5, canvas.height);
+
+    // 金幣
+    ctx.fillStyle = '#ffd700';
+    coins.forEach(coin => {
+        ctx.beginPath();
+        ctx.arc(coin.x, coin.y, coin.radius, 0, Math.PI * 2);
+        ctx.fill();
+    });
+
+    // 車身
+    ctx.fillStyle = '#ff4444';
+    ctx.fillRect(car.x, car.y, car.width, car.height);
+    
+    // 車窗與輪胎
+    ctx.fillStyle = '#111111';
+    ctx.fillRect(car.x + 5, car.y + 10, car.width - 10, 12);
+    ctx.fillRect(car.x - 4, car.y + 5, 4, 10);
+    ctx.fillRect(car.x + car.width, car.y + 5, 4, 10);
+    ctx.fillRect(car.x - 4, car.y + 35, 4, 10);
+    ctx.fillRect(car.x + car.width, car.y + 35, 4, 10);
+}
+
+function gameLoop() {
+    update();
+    draw();
+    if (!gameOver) {
+        requestAnimationFrame(gameLoop);
+    }
+}
+
+function endGame() {
+    gameOver = true;
+    clearTimeout(spawnTimeout);
+    finalScoreSpan.innerText = score;
+    gameOverScreen.style.display = 'block';
+
+    let leaderboard = JSON.parse(localStorage.getItem('racing_leaderboard')) || [];
+    const timestamp = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+    const currentRun = { score: score, date: timestamp, id: Date.now() };
+    
+    leaderboard.push(currentRun);
+    leaderboard.sort((a, b) => b.score - a.score);
+    leaderboard = leaderboard.slice(0, 5);
+
+    localStorage.setItem('racing_leaderboard', JSON.stringify(leaderboard));
+
+    leaderboardList.innerHTML = '';
+    leaderboard.forEach((entry, index) => {
+        const li = document.createElement('li');
+        if (entry.id === currentRun.id) {
+            li.className = 'current-run';
+        }
+        li.innerHTML = `<span>第 ${index + 1} 名 (${entry.date})</span> <span>${entry.score} 分</span>`;
+        leaderboardList.appendChild(li);
+    });
+}
+
+function resetGame(e) {
+    if(e) e.stopPropagation(); // 防止點擊按鈕觸發容器點擊
+    gameOver = false;
+    score = 0;
+    coins = [];
+    car.x = canvas.width / 2 - 15;
+    car.y = canvas.height - 100;
+    gameOverScreen.style.display = 'none';
+    
+    spawnCoin();
+    gameLoop();
+}
+
+// 初始化啟動
+window.focus();
+spawnCoin();
+gameLoop();
+</script>
+
+</body>
+</html>
